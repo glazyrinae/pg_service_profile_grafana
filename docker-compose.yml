@@ -1,0 +1,65 @@
+services:
+
+  db:
+    build:
+      context: ./deploy
+    container_name: db_profile
+    user: "${UID}:${GID}"
+    shm_size: 8g
+    env_file:
+      - ./.env
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-profile}
+      POSTGRES_USER: ${POSTGRES_USER:-profile}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-profile}
+    networks:
+      - app_network
+    volumes:
+    # #  - ./deploy/postgresql.conf:/etc/postgresql.conf
+      - ./deploy/db_data:/var/lib/postgresql/18/docker
+    # #command: postgres -c config_file=/etc/postgresql.conf
+
+# CREATE SCHEMA profile;
+# CREATE EXTENSION IF NOT EXISTS dblink;
+# CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+# CREATE EXTENSION pg_profile SCHEMA profile;
+
+  web:
+    build:
+      context: .
+    user: "${UID}:${GID}"
+    env_file:
+      - ./.env
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./app:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - app_network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana-dashboard
+    user: "${UID}:${GID}"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./deploy/grafana_data:/var/lib/grafana
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning
+    networks:
+      - app_network
+    restart: unless-stopped
+    depends_on:
+      - db
+
+networks:
+  app_network:
+    external: true
+    driver: bridge

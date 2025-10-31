@@ -1,0 +1,7 @@
+.vscode/
+.env
+deploy/db_data
+deploy/redis_data
+deploy/grafana_data
+deploy/grafana
+deploy/reports
