@@ -1,237 +1,242 @@
+# pg_service_profile_grafana_17
 
-# PostgreSQL Profile Monitoring System
+## Описание
 
-## Overview
+Этот проект предназначен для автоматизированной настройки расширений PostgreSQL (pg_profile, pg_stat_statements, pg_cron и др.) внутри Docker-контейнера. Скрипт `setup_pg_profile.sh` создаёт необходимые схемы, расширения и задания для сбора профилей производительности PostgreSQL, что удобно для последующего мониторинга и анализа, в том числе с помощью Grafana.
 
-This project provides comprehensive monitoring and profiling capabilities for PostgreSQL databases using Grafana dashboards and pg_profile extension. It allows DBAs and developers to visualize and analyze various PostgreSQL performance metrics in real-time.
+---
 
-## Features
+## Содержание
 
-- Real-time monitoring of PostgreSQL metrics
-- Comprehensive WAL (Write-Ahead Log) statistics
-- Database-level performance metrics
-- Transaction monitoring
-- I/O performance analysis
-- Statement execution statistics
-- Buffer pool utilization
-- Wait event analysis
-- Session statistics
-- Parallel query execution metrics
+- [Назначение](#назначение)
+- [Структура проекта](#структура-проекта)
+- [Требования](#требования)
+- [Переменные окружения (.env)](#переменные-окружения-env)
+- [Пример .env](#пример-env)
+- [Пошаговая инструкция запуска](#пошаговая-инструкция-запуска)
+- [Пояснения к работе скрипта](#пояснения-к-работе-скрипта)
+- [Проверка и отладка](#проверка-и-отладка)
+- [Добавление серверов для профилирования](#добавление-серверов-для-профилирования)
+- [Интеграция с Grafana](#интеграция-с-grafana)
+- [Безопасность и рекомендации](#безопасность-и-рекомендации)
+- [Частые ошибки и их решения](#частые-ошибки-и-их-решения)
+- [Полезные ссылки](#полезные-ссылки)
 
-## Prerequisites
+---
 
-- PostgreSQL 12 or higher
-- Grafana 8.0 or higher
-- pg_profile extension installed on PostgreSQL server
-- Access to PostgreSQL system catalogs
-- Sufficient permissions to collect statistics
+## Назначение
 
-## Installation
+Скрипт автоматизирует:
+- создание схемы и расширений для профилирования PostgreSQL;
+- настройку pg_cron для регулярного снятия сэмплов;
+- подготовку окружения для мониторинга и анализа производительности.
 
-### 1. PostgreSQL Configuration
+---
+
+## Структура проекта
+
+- `setup_pg_profile.sh` — основной bash-скрипт для настройки;
+- `.env` — файл с переменными окружения (создаётся пользователем);
+- `README.md` — документация (этот файл).
+
+---
+
+## Требования
+
+- Docker установлен и запущен;
+- Контейнер PostgreSQL с именем `db_profile` (или скорректируйте имя в скрипте);
+- В контейнере установлен `psql`;
+- Права суперпользователя в PostgreSQL для установки расширений и ALTER SYSTEM;
+- Доступен bash на хосте.
+
+---
+
+## Переменные окружения (.env)
+
+Скрипт использует следующие переменные (обязательные):
+
+- `POSTGRES_DB` — имя базы данных для подключения;
+- `POSTGRES_USER` — пользователь PostgreSQL.
+
+**Пример .env:**
+
+```
+POSTGRES_DB=postgres
+POSTGRES_USER=postgres
+```
+
+> Не храните пароли и секреты в открытом виде в репозитории!
+
+---
+
+## Пошаговая инструкция запуска
+
+1. **Cоздание папок для postgresql и grafana**  
+   Необходимо создать папку в директории db_data `db_data` и `grafana_data`.
+
+2. **Создайте файл `.env`**  
+   Обязательно поменяйте ваш UID и GUI в `.env` и Dockerfile в директории db_data.
+
+3. **Сделайте скрипт исполняемым для настройки окружения в СУБД**  
+   ```bash
+   chmod +x setup_pg_profile.sh
+   ```
+4. **Выполните команду на сбор образов**
+   ```bash
+   docker compose up -d --build --no-cache
+   ```
+
+4. **Запустите скрипт**  
+   ```bash
+   ./setup_pg_profile.sh
+   ```
+
+5. **Дождитесь сообщения "✅ Настройка завершена успешно!"**
+
+6. **Подключитесь к СУБД и проверьте что все установилось успешно**  
+   ```bash
+   -- Должно быть создано три схемы public, cron, profile 
+   -- Выполните команду чтобы увидеть что задачи ставяться в очередь
+   -- SELECT * FROM cron.job
+   -- Выполните команду на проверку работы profile
+   -- SELECT profile.take_sample() не должно быть ошибок и по умолчанию создается локальный сервер
+   -- Подключите свой сервер как пример
+   --   SELECT 
+   --      profile.create_server(
+   --         'имя сервера',
+   --         'host=имя хоста port=порт dbname=имя бд user=имя пользователя password=пароль',
+   --         max_sample_age := 7,
+   --         description := 'Production PostgreSQL server'
+   --      )
+6. **Откройте браузер http://localhost:3000/**
+   - Введите логин - admin
+   - Введите пароль - admin
+   - Перейдите на вкладку Home Dashboards выберите шаблон отображения и созданный сервер вверху в выпадающем списке servers
+
+7. **Откройте браузер http://localhost:8080/docs**
+   - Проверьте работоспособность через АПИ http://localhost:8080/api/v1/health
+   - Получите отчет через АПИ http://localhost:8080/api/v1/get-report/имя сервера?time_interval=интервал в днях(пример-1)
+
+8. **Примечание про контейнеры**
+   - Если хотите подключиться внутри контейнеров важно создать внутренню сеть и подключаться по имени сервиса
+---
+
+## Пояснения к работе скрипта
+
+1. **Загрузка переменных окружения**  
+   Скрипт читает `.env` и экспортирует переменные, кроме UID/EUID/PPID.
+
+2. **Проверка обязательных переменных**  
+   Если не заданы `POSTGRES_DB` или `POSTGRES_USER`, скрипт завершится с ошибкой.
+
+3. **Выполнение SQL-команд**  
+   Все SQL-команды выполняются через `docker exec -i db_profile ... psql ...`.
+
+4. **Основные шаги:**
+   - Создание схемы `profile`;
+   - Установка расширений: `dblink`, `pg_stat_statements`, `pg_profile` (в схему `profile`);
+   - Удаление старого `pg_cron` (если был);
+   - Установка параметра `cron.database_name` через `ALTER SYSTEM`;
+   - Перезагрузка конфигурации;
+   - Установка расширения `pg_cron` в схему `pg_catalog`;
+   - Создание задания для регулярного снятия сэмплов:  
+     каждые 30 минут выполняется `SELECT profile.take_sample()`;
+   - В скрипте приведены примеры SQL для просмотра и управления заданиями, а также для добавления серверов профилирования.
+
+---
+
+## Проверка и отладка
+
+- **Проверить расширения:**
+  ```sql
+  \dx
+  ```
+  Убедитесь, что установлены: `pg_profile` (в схеме profile), `pg_stat_statements`, `pg_cron`.
+
+- **Проверить задания pg_cron:**
+  ```sql
+  SELECT * FROM cron.job;
+  SELECT * FROM cron.job_run_details ORDER BY start_time DESC LIMIT 5;
+  ```
+
+- **Проверить работу функции снятия сэмплов:**
+  Ошибки можно увидеть в `cron.job_run_details`.
+
+- **Войти в контейнер для ручной проверки:**
+  ```bash
+  docker exec -it db_profile bash
+  psql -U postgres -d postgres
+  ```
+
+---
+
+## Добавление серверов для профилирования
+
+Для профилирования других серверов используйте функцию как пример:
 
 ```sql
--- Install pg_profile extension
-CREATE EXTENSION pg_profile;
-
--- Configure statistics collection
-ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements,pg_profile';
-ALTER SYSTEM SET pg_profile.track = 'all';
-ALTER SYSTEM SET pg_profile.track_sample_interval = '10s';
+SELECT profile.create_server(
+    'prod_db',
+    'host=91.107.122.245 port=5432 dbname=blog user=blog password=blog',
+    max_sample_age := 14,
+    description := 'Production PostgreSQL server'
+);
 ```
 
-### 2. Dashboard Setup
+- Первый параметр — имя сервера;
+- Второй — строка подключения (DSN);
+- `max_sample_age` — максимальный возраст сэмплов (в днях);
+- `description` — описание.
 
-1. Clone this repository:
-```bash
-git clone https://github.com/yourusername/postgresql_profile.git
-cd postgresql_profile
-```
+Проверьте сетевой доступ между контейнерами/хостами.
 
-2. Import Grafana dashboard:
-   - Navigate to Grafana UI
-   - Click "+" > "Import"
-   - Select `deploy/grafana/dashboards/pg_profile_visualization.json`
+---
 
-### 3. Data Source Configuration
+## Интеграция с Grafana
 
-1. Add PostgreSQL data source in Grafana:
-   - Name: ProfileDB
-   - Type: PostgreSQL
-   - Host: Your database host
-   - Database: Database with pg_profile extension
-   - User: User with appropriate permissions
-   - Password: Your password
-   - SSL Mode: As required by your setup
+1. **Добавьте PostgreSQL как источник данных в Grafana.**
+2. **Создавайте панели на основе SQL-запросов к таблицам и представлениям, созданным pg_profile.**
+3. **Примеры метрик:**
+   - Частота и длительность запросов;
+   - Время выполнения функций;
+   - Динамика нагрузки по времени.
 
-## Dashboard Sections
+Рекомендуется изучить структуру данных pg_profile для построения информативных дашбордов.
 
-### 1. Info Panel
-- PostgreSQL version information
-- Server identification
-- Report generation capabilities
+---
 
-### 2. Cluster Statistics
-- WAL generation rate
-- Statement execution times
-- Buffer hit ratios
-- Transaction statistics
+## Безопасность и рекомендации
 
-### 3. Database Sizes
-- Individual database size tracking
-- Total cluster size monitoring
-- Size change trends
+- Не храните пароли в репозитории;
+- ALTER SYSTEM влияет на глобальную конфигурацию — используйте с осторожностью;
+- Все операции требуют прав суперпользователя;
+- Ограничьте доступ к функциям профилирования, если они используют внешние подключения.
 
-### 4. Transaction Monitoring
-- Commits per second
-- Rollbacks per second
-- Active transactions
-- Deadlock statistics
+---
 
-### 5. I/O Performance
-- Read/write operations
-- Buffer hit ratios
-- Temporary file usage
-- Block read/write statistics
+## Частые ошибки и их решения
 
-### 6. WAL Analytics
-- WAL generation rate
-- Archiving statistics
-- WAL file metrics
-- Synchronization times
+- **"No such container: db_profile"**  
+  Проверьте имя контейнера, исправьте в скрипте при необходимости.
 
-### 7. Statement Statistics
-- Query execution times
-- Planning vs execution time
-- Statement I/O metrics
-- Temporary file usage
+- **Ошибка ALTER SYSTEM**  
+  Недостаточно прав — используйте суперпользователя PostgreSQL.
 
-### 8. Wait Event Analysis
-- Wait event types
-- Duration of waits
-- Statement-level wait events
-- System-wide wait statistics
+- **pg_cron не запускает задания**  
+  Проверьте значение `cron.database_name`, перезагрузку конфигурации, схему установки расширения.
 
-## Usage
+- **Ошибки подключения profile.take_sample()**  
+  Проверьте DSN, сетевой доступ, права пользователя.
 
-1. Select your ProfileDB data source
-2. Choose the server to monitor
-3. Adjust the time range as needed
-4. Monitor different metrics across various panels
+---
 
-## Dashboard Variables
+## Полезные ссылки
 
-- `ProfileDB`: Data source selection
-- `profile_servers`: Server selection
-- `startid`: Sample range start
-- `endid`: Sample range end
-- `min_from`: Minimum time boundary
-- `max_to`: Maximum time boundary
+- [pg_profile](https://github.com/pg-profile/pg_profile)
+- [pg_cron](https://github.com/citusdata/pg_cron)
+- [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html)
+- [Документация PostgreSQL](https://www.postgresql.org/docs/)
 
-## Performance Considerations
+---
 
-- Adjust sample intervals based on server load
-- Monitor dashboard refresh rate impact
-- Consider retention policies for historical data
-- Optimize query collection threshold
-
-## Troubleshooting
-
-### Common Issues
-
-1. No Data Appearing
-   - Check data source connection
-   - Verify pg_profile extension is active
-   - Confirm proper permissions
-
-2. Missing Metrics
-   - Ensure required PostgreSQL settings are enabled
-   - Check pg_profile configuration
-   - Verify statistics collector is running
-
-3. Performance Impact
-   - Adjust sampling intervals
-   - Review collection thresholds
-   - Monitor resource usage
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch
-3. Commit your changes
-4. Push to the branch
-5. Create a Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Support
-
-For issues and feature requests, please create an issue in the GitHub repository.
-
-## Acknowledgments
-
-- PostgreSQL Community
-- Grafana Labs
-- Contributors to pg_profile extension
-
-## Version History
-
-- 1.0.0
-  - Initial release
-  - Basic monitoring capabilities
-- 1.1.0
-  - Added WAL analytics
-  - Improved performance metrics
-- 1.2.0
-  - Added wait event analysis
-  - Enhanced dashboard layout
-
-## Best Practices
-
-1. Monitoring Strategy
-   - Regular baseline collection
-   - Alert threshold configuration
-   - Periodic performance review
-
-2. Maintenance
-   - Regular dashboard updates
-   - Data retention management
-   - Configuration optimization
-
-3. Security
-   - Proper permission management
-   - Access control implementation
-   - Secure credential storage
-
-## Technical Details
-
-### Metrics Collection
-
-```sql
--- Example of collected metrics
-SELECT * FROM pg_stat_database;
-SELECT * FROM pg_stat_bgwriter;
-SELECT * FROM pg_stat_statements;
-```
-
-### Configuration Parameters
-
-```postgresql
-pg_profile.track = 'all'
-pg_profile.track_sample_interval = '10s'
-pg_profile.retention_period = '7 days'
-```
-
-### Resource Requirements
-
-- Minimum PostgreSQL Memory: 4GB
-- Recommended CPU: 2+ cores
-- Storage: Depends on retention period
-
-## Related Documentation
-
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
-- [Grafana Documentation](https://grafana.com/docs/)
-- [pg_profile Extension](https://github.com/pg_profile/pg_profile)
+Если нужна адаптация под другое имя контейнера, Docker Compose или примеры SQL-запросов для Grafana — дайте знать!
